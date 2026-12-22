@@ -143,6 +143,7 @@ func main() {
 
 	var notifying sync.Mutex
 	var passes sync.WaitGroup
+	var cleaned time.Time // guarded by notifying
 	guard := gtfsrt.DropGuard{MaxHolds: 10}
 
 	poll := func() {
@@ -209,6 +210,14 @@ func main() {
 			go func() {
 				defer passes.Done()
 				defer notifying.Unlock()
+				if time.Since(cleaned) > 24*time.Hour {
+					if n, err := st.DeleteUnconfirmed(ctx, 7*24*time.Hour); err != nil {
+						log.Printf("ERROR delete unconfirmed sign-ups (will retry): %v", err)
+					} else {
+						cleaned = time.Now()
+						log.Printf("deleted %d unconfirmed sign-up(s)", n)
+					}
+				}
 				nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 				defer cancel()
 				context.AfterFunc(ctx, func() { time.AfterFunc(8*time.Second, cancel) })

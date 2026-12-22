@@ -168,14 +168,14 @@ func TestSubscribeRateLimits(t *testing.T) {
 	})
 
 	t.Run("per ip", func(t *testing.T) {
-		// 5 subscribe attempts per IP per hour, across addresses.
-		for i := range 5 {
+		// 20 subscribe attempts per IP per hour, across addresses.
+		for i := range 20 {
 			code, body := postSubscribe(t, h, "10.2.0.1", fmt.Sprintf(`{"email":"ip%d@b.com","routes":["3"]}`, i))
 			if code != http.StatusOK {
 				t.Fatalf("attempt %d: code=%d body=%v", i, code, body)
 			}
 		}
-		code, body := postSubscribe(t, h, "10.2.0.1", `{"email":"ip9@b.com","routes":["3"]}`)
+		code, body := postSubscribe(t, h, "10.2.0.1", `{"email":"ip99@b.com","routes":["3"]}`)
 		if code != http.StatusTooManyRequests || !strings.Contains(body["error"].(string), "subscribe attempts") {
 			t.Fatalf("code=%d body=%v, want 429 per-IP limit", code, body)
 		}

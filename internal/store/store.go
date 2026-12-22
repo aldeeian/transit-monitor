@@ -8,12 +8,16 @@ package store
 
 import (
 	"context"
+	"crypto/tls"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"transit-monitor/internal/gtfsrt"
@@ -35,11 +39,26 @@ func New(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("parse dsn: %w", err)
 	}
 	cfg.ConnConfig.ConnectTimeout = 10 * time.Second
+	requireTLS(cfg.ConnConfig)
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		return nil, err
 	}
 	return &Store{pool: pool}, nil
+}
+
+// requireTLS makes sure a remote database is never reached in the clear. The
+// driver's default is to try TLS and quietly fall back to plain text.
+func requireTLS(c *pgx.ConnConfig) {
+	if c.Host == "localhost" || c.Host == "127.0.0.1" || c.Host == "::1" || strings.HasPrefix(c.Host, "/") {
+		return
+	}
+	if c.TLSConfig == nil {
+		// Encrypted, but like sslmode=require the certificate isn't checked;
+		// use sslmode=verify-full with the provider's CA for that.
+		c.TLSConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
+	}
+	c.Fallbacks = slices.DeleteFunc(c.Fallbacks, func(f *pgconn.FallbackConfig) bool { return f.TLSConfig == nil })
 }
 
 // Init connects and creates any missing tables. It is safe to repeat.

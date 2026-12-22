@@ -48,16 +48,16 @@ var causeText = map[gtfs.Alert_Cause]string{
 }
 
 var effectText = map[gtfs.Alert_Effect]string{
-	gtfs.Alert_NO_SERVICE:         "no service",
-	gtfs.Alert_REDUCED_SERVICE:    "reduced service",
-	gtfs.Alert_SIGNIFICANT_DELAYS: "significant delays",
-	gtfs.Alert_DETOUR:             "detour",
-	gtfs.Alert_ADDITIONAL_SERVICE: "additional service",
-	gtfs.Alert_MODIFIED_SERVICE:   "modified service",
-	gtfs.Alert_OTHER_EFFECT:       "service change",
-	gtfs.Alert_UNKNOWN_EFFECT:     "service change",
-	gtfs.Alert_STOP_MOVED:         "stop moved",
-	gtfs.Alert_NO_EFFECT:          "informational",
+	gtfs.Alert_NO_SERVICE:          "no service",
+	gtfs.Alert_REDUCED_SERVICE:     "reduced service",
+	gtfs.Alert_SIGNIFICANT_DELAYS:  "significant delays",
+	gtfs.Alert_DETOUR:              "detour",
+	gtfs.Alert_ADDITIONAL_SERVICE:  "additional service",
+	gtfs.Alert_MODIFIED_SERVICE:    "modified service",
+	gtfs.Alert_OTHER_EFFECT:        "service change",
+	gtfs.Alert_UNKNOWN_EFFECT:      "service change",
+	gtfs.Alert_STOP_MOVED:          "stop moved",
+	gtfs.Alert_NO_EFFECT:           "informational",
 	gtfs.Alert_ACCESSIBILITY_ISSUE: "accessibility issue",
 }
 

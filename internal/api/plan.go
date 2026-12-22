@@ -45,10 +45,6 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 		plannerError(w, planner.ErrLoading)
 		return
 	}
-	if !s.limiter.allow("plan:"+clientIP(r, s.trustProxy), 120, 10*time.Minute) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests, try again in a few minutes"})
-		return
-	}
 	var q planRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&q); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -75,6 +71,18 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 		if req.ArriveBy.Before(now) {
 			req.ArriveBy = req.ArriveBy.Add(24 * time.Hour)
 		}
+	}
+	// Planning is the one expensive thing here, so only a few run at once and
+	// the rest queue briefly instead of slowing everything down.
+	select {
+	case s.planning <- struct{}{}:
+		defer func() { <-s.planning }()
+	case <-time.After(15 * time.Second):
+		w.Header().Set("Retry-After", "10")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "busy right now, trying again shortly"})
+		return
+	case <-r.Context().Done():
+		return
 	}
 	plan, err := s.planner.Plan(r.Context(), req)
 	if err != nil {

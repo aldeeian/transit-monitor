@@ -39,7 +39,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	// The endpoint sends email, so it gets abuse limits: per IP, per email
 	// and overall. Generous for humans, hostile to scripts.
-	if !s.limiter.allow("ip:"+clientIP(r, s.trustProxy), 5, time.Hour) {
+	if !s.limiter.allow("ip:"+clientIP(r, s.trustProxy), 20, time.Hour) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many subscribe attempts, try again later"})
 		return
 	}

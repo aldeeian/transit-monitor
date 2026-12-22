@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"transit-monitor/internal/testpg"
 )
@@ -129,5 +130,26 @@ func TestNewTokensAreUnique(t *testing.T) {
 			t.Fatalf("duplicate token %q", tok)
 		}
 		seen[tok] = true
+	}
+}
+
+func TestDeleteUnconfirmedKeepsConfirmedAndRecent(t *testing.T) {
+	s, ctx := openStore(t)
+	for _, email := range []string{"old@b.com", "new@b.com", "confirmed@b.com"} {
+		sub, err := s.UpsertSubscription(ctx, email, []string{"3"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if email == "confirmed@b.com" {
+			if _, err := s.VerifySubscription(ctx, sub.Token); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE subscriptions SET created_at = now() - interval '8 days' WHERE email <> 'new@b.com'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.DeleteUnconfirmed(ctx, 7*24*time.Hour); err != nil || n != 1 {
+		t.Fatalf("deleted %d (%v), want only the old unconfirmed one", n, err)
 	}
 }

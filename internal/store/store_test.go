@@ -132,3 +132,25 @@ func TestNewDoesNotNeedTheDatabase(t *testing.T) {
 		t.Error("a malformed address should fail at once")
 	}
 }
+
+func TestRemoteDatabaseAlwaysUsesTLS(t *testing.T) {
+	for dsn, want := range map[string]bool{
+		"postgres://u:p@db.example.com/x":                 true,
+		"postgres://u:p@db.example.com/x?sslmode=disable": true,
+		"postgres://u:p@127.0.0.1/x?sslmode=disable":      false,
+	} {
+		s, err := New(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := s.pool.Config().ConnConfig
+		plain := c.TLSConfig == nil
+		for _, f := range c.Fallbacks {
+			plain = plain || f.TLSConfig == nil
+		}
+		if plain == want {
+			t.Errorf("%s: plain text possible = %v", dsn, plain)
+		}
+		s.Close()
+	}
+}

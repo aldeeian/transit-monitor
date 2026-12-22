@@ -28,13 +28,16 @@ type Server struct {
 	publicURL  string
 	limiter    *rateLimiter
 	cache      *responseCache
-	dashboard  string // only this origin may subscribe from a browser ("" = any)
+	requests   *quota
+	planning   chan struct{} // one slot per plan being worked out
+	dashboard  string        // only this origin may subscribe from a browser ("" = any)
 	trustProxy bool
 	planner    *planner.Service
 }
 
 func NewServer(st *store.Store, h *Health, staleAfter time.Duration) *Server {
-	return &Server{store: st, health: h, staleAfter: staleAfter, limiter: newRateLimiter(), cache: newResponseCache()}
+	return &Server{store: st, health: h, staleAfter: staleAfter, limiter: newRateLimiter(), cache: newResponseCache(),
+		requests: newQuota(3000, time.Minute), planning: make(chan struct{}, 4)}
 }
 
 // EnableSubscriptions turns on the subscribe/verify/unsubscribe endpoints.
@@ -67,7 +70,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/verify", s.handleVerify)
 	mux.HandleFunc("GET /api/unsubscribe", s.handleUnsubscribe)
 	mux.HandleFunc("POST /api/unsubscribe", s.handleUnsubscribe)
-	return withCORS(mux)
+	return secureHeaders(withCORS(s.limitRequests(mux)))
 }
 
 // withCORS allows the browser dashboard on another origin to read the API.
@@ -196,6 +199,10 @@ func (s *Server) Run(ctx context.Context, addr string) error {
 		Addr:              addr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    16 << 10,
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()

@@ -95,6 +95,14 @@ func (s *Store) SetRoutes(ctx context.Context, id int64, routes []string) error 
 	return err
 }
 
+// DeleteUnconfirmed forgets addresses that were never confirmed. Whoever owns
+// them didn't ask to be stored.
+func (s *Store) DeleteUnconfirmed(ctx context.Context, olderThan time.Duration) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM subscriptions WHERE verified_at IS NULL AND created_at < $1`, time.Now().Add(-olderThan))
+	return tag.RowsAffected(), err
+}
+
 // VerifySubscription activates the subscription for a token. Returns the
 // subscription; ErrNotFound for an unknown token. Verifying twice is a
 // no-op (stays verified, original timestamp kept).

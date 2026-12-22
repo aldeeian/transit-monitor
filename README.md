@@ -19,6 +19,8 @@ the API.
 ![When to leave, with a backup plan](docs/img/dashboard.png)
 *Shown with sample data.*
 
+See [SECURITY.md](SECURITY.md) for how it is protected.
+
 > The live demo runs on free tiers (Render + Supabase). If the dashboard shows
 > `STALE`/`OFFLINE` or the API is slow on the first hit, the backend is waking
 > from idle — give it ~30–60s and refresh. See [Reliability](#reliability).
@@ -132,7 +134,7 @@ never worded as "on time", because the alerts feed can't know that.
   dead ingester surfaces to uptime monitoring and to the dashboard's health
   strip instead of serving stale data as if it were fresh.
 - **Abuse limits on subscribe.** The subscribe endpoint sends email, so it's
-  rate-limited **5 requests/hour per IP, 3/day per email address and 60/day
+  rate-limited **20 requests/hour per IP, 3/day per email address and 60/day
   overall** (in-memory sliding window), on top of double opt-in. Behind Render
   the client IP comes from `CF-Connecting-IP`; the first `X-Forwarded-For` entry
   can be forged there.
