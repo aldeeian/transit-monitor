@@ -55,16 +55,11 @@ func main() {
 	var st *store.Store
 	if *dsn != "" {
 		var err error
-		st, err = store.Open(ctx, *dsn)
+		st, err = store.New(*dsn)
 		if err != nil {
 			log.Fatalf("FATAL db: %v", err)
 		}
 		defer st.Close()
-		prev, err = st.ActiveFingerprints(ctx)
-		if err != nil {
-			log.Fatalf("FATAL load fingerprints: %v", err)
-		}
-		log.Printf("db connected: %d known active alerts", len(prev))
 	}
 
 	// Email: real Resend sender when a key is present, otherwise .html
@@ -107,6 +102,43 @@ func main() {
 		go plans.Run(ctx)
 		srv.EnablePlanner(plans)
 		go func() { apiErrCh <- srv.Run(ctx, *listen) }()
+	}
+
+	if st != nil {
+		// Quitting here would leave the app down until someone noticed: hosts
+		// give up on a program that keeps crashing. Meanwhile the API is
+		// already up, reports itself unhealthy, and can still plan trips.
+		connect := func() error {
+			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if err := st.Init(cctx); err != nil {
+				return err
+			}
+			var err error
+			prev, err = st.ActiveFingerprints(cctx)
+			return err
+		}
+		for wait := 2 * time.Second; ; wait = min(2*wait, time.Minute) {
+			err := connect()
+			if err == nil {
+				break
+			}
+			if *once {
+				log.Fatalf("FATAL db: %v", err)
+			}
+			log.Printf("ERROR db not ready (retrying in %s): %v", wait, err)
+			health.RecordFailure()
+			select {
+			case <-ctx.Done():
+				return
+			case err := <-apiErrCh:
+				log.Printf("FATAL api server: %v", err)
+				st.Close()
+				os.Exit(1)
+			case <-time.After(wait):
+			}
+		}
+		log.Printf("db connected: %d known active alerts", len(prev))
 	}
 
 	var notifying sync.Mutex

@@ -118,3 +118,17 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatalf("double-resolve wrote duplicate events: %d rows, want 7", st.EventRows)
 	}
 }
+
+func TestNewDoesNotNeedTheDatabase(t *testing.T) {
+	s, err := New("postgres://nobody@127.0.0.1:1/none?sslmode=disable")
+	if err != nil {
+		t.Fatalf("New must not connect: %v", err)
+	}
+	defer s.Close()
+	if err := s.Init(context.Background()); err == nil {
+		t.Error("Init should report an unreachable database")
+	}
+	if _, err := New("postgres://bad:port:here"); err == nil {
+		t.Error("a malformed address should fail at once")
+	}
+}

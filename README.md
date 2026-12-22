@@ -139,6 +139,8 @@ never worded as "on time", because the alerts feed can't know that.
 - **Load doesn't follow traffic.** Responses are cached in memory for 10 seconds,
   gzipped, and revalidated with ETags, so 10 or 1,000 open tabs cost the database
   the same handful of queries a minute. Hidden tabs stop polling.
+- **A database outage isn't fatal.** At startup the app keeps retrying for as
+  long as it takes instead of exiting, and trip planning works meanwhile.
 - **A feed blip isn't news.** If most alerts vanish in one poll, the poller waits
   up to 10 polls before believing it. Otherwise one empty response would resolve
   everything and then email every subscriber again when the feed came back.
