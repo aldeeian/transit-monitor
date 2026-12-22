@@ -5,8 +5,8 @@ import Freshness from "@/components/Freshness";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://transit-monitor.vercel.app"),
-  title: { default: "Is my Calgary Transit route okay?", template: "%s | Calgary Transit Monitor" },
-  description: "See detours, delays and closures on the Calgary Transit routes you ride, and get an email when something changes.",
+  title: { default: "When should I leave? Calgary Transit", template: "%s | Calgary Transit Monitor" },
+  description: "Tells you when to leave for your bus or train in Calgary, and gives you a backup plan when your usual route is late, closed or cancelled.",
   openGraph: { type: "website", siteName: "Calgary Transit Monitor" },
 };
 
@@ -28,8 +28,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {children}
         <footer>
           <p>
-            Shows alerts Calgary Transit has posted. A bus can still run late without one. All
-            times are Calgary time.
+            Times come from Calgary Transit's live tracking when a bus is tracked, and its schedule
+            when it isn't. Leave a little earlier in bad weather. All times are Calgary time.
           </p>
           <p>
             Independent project using the City of Calgary's open data, not run by Calgary Transit.{" "}

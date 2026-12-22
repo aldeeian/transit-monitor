@@ -11,6 +11,7 @@ import { usePolledData } from "@/lib/usePolledData";
 import AlertList from "@/components/AlertList";
 import RoutePlate from "@/components/RoutePlate";
 import SubscribeForm from "@/components/SubscribeForm";
+import TripPlanner from "@/components/TripPlanner";
 
 export default function Home() {
   const { data, error } = usePolledData(
@@ -47,8 +48,9 @@ export default function Home() {
 
   return (
     <main>
+      <TripPlanner />
       <section className="mine">
-        <h1>{mine.length > 0 ? "Your routes" : "Is your route running normally?"}</h1>
+        <h2>{mine.length > 0 ? "Your routes" : "Is your route running normally?"}</h2>
         {mine.length > 0 && (
           <ul className="myroutes">
             {mine.map((r) => (

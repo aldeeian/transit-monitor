@@ -32,7 +32,7 @@ var (
 	hasDateRe    = regexp.MustCompile(`(?i)\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec|january|february|march|april|august|september|october|november|december|further notice|[ap]\.?m)\b`)
 	hasPlaceRe   = regexp.MustCompile(`(?i)\b(?:street|avenue|ave|st|road|rd|trail|tr|drive|dr|boulevard|blvd|way|bridge|station|stn|lrt|stops?|routes?|line)\b`)
 	// What can follow a comma while the "when" clause is still going.
-	dateGoesOnRe = regexp.MustCompile(`(?i)^(?:\d|to\b|at\b|from\b|until\b|through\b|and\b|between\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))`)
+	dateGoesOnRe = regexp.MustCompile(`(?i)^(?:20\d\d\b|to\b|at\b|from\b|until\b|through\b|and\b|between\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))`)
 )
 
 // firstSentence returns text up to the first period that really ends a

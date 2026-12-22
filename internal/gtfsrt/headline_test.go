@@ -42,6 +42,9 @@ func TestHeadlineSaysWhatIsHappening(t *testing.T) {
 		{"year in the date",
 			"From January 4, 2027 to March 1, 2027, stops on 4 Street will not be served.",
 			"Stops on 4 Street will not be served."},
+		{"street number after the dates",
+			"Starting on Monday, December 21, and continuing daily from 7 a.m. - 7 p.m. through Tuesday, December 20, 26 Avenue N.E. will be closed from 52 Street - 56 Street N.E. Route 48 will be affected.",
+			"26 Avenue N.E. will be closed from 52 Street - 56 Street N.E."},
 		{"empty", "", ""},
 	}
 	for _, tt := range tests {

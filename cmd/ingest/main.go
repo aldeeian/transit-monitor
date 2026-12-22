@@ -24,11 +24,14 @@ import (
 	"transit-monitor/internal/email"
 	"transit-monitor/internal/gtfsrt"
 	"transit-monitor/internal/notify"
+	"transit-monitor/internal/planner"
 	"transit-monitor/internal/store"
 )
 
 func main() {
 	alertsURL := flag.String("alerts-url", envOr("ALERTS_URL", gtfsrt.DefaultAlertsURL), "GTFS-RT service alerts feed URL")
+	tripsURL := flag.String("trips-url", envOr("TRIPS_URL", gtfsrt.DefaultTripUpdatesURL), "GTFS-RT trip updates feed URL")
+	scheduleURL := flag.String("schedule-url", envOr("SCHEDULE_URL", planner.DefaultScheduleURL), "GTFS schedule zip URL")
 	interval := flag.Duration("interval", 30*time.Second, "poll interval")
 	once := flag.Bool("once", false, "poll a single time and exit")
 	dsn := flag.String("db", os.Getenv("DATABASE_URL"), "Postgres DSN (empty = stdout-only, no persistence)")
@@ -94,6 +97,15 @@ func main() {
 		srv.EnableSubscriptions(sender, *publicURL)
 		srv.RestrictSubscribeOrigin(*dashURL)
 		srv.TrustProxy(*trustProxy)
+		plans := &planner.Service{
+			ScheduleURL: *scheduleURL,
+			Trips:       gtfsrt.NewFetcher(*tripsURL),
+			Alerts: func(ctx context.Context) ([]store.Alert, error) {
+				return st.ActiveDisruptions(ctx, "")
+			},
+		}
+		go plans.Run(ctx)
+		srv.EnablePlanner(plans)
 		go func() { apiErrCh <- srv.Run(ctx, *listen) }()
 	}
 

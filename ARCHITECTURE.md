@@ -26,6 +26,8 @@ Calgary GTFS-RT feed ──poll 30s──> [ Go binary: cmd/ingest ]
 - **`internal/gtfsrt`** — feed fetch, protobuf decode, alert normalization + diff.
 - **`internal/store`** — Postgres persistence, idempotent diffing, subscriptions.
 - **`internal/api`** — HTTP handlers, health, rate limiting.
+- **`internal/planner`** — in-memory schedule, live trip matching and route search behind `/api/plan`.
+- **`internal/calgary`** — the city's fixed UTC-6 clock.
 - **`internal/notify`** — matches new events to verified subscribers and sends email.
 - **`internal/email`** — Resend sender with a dev-mode `.outbox/` fallback.
 - **`dashboard/`** — Next.js + TypeScript read-only UI.

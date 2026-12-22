@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"transit-monitor/internal/email"
+	"transit-monitor/internal/planner"
 	"transit-monitor/internal/store"
 )
 
@@ -29,6 +30,7 @@ type Server struct {
 	cache      *responseCache
 	dashboard  string // only this origin may subscribe from a browser ("" = any)
 	trustProxy bool
+	planner    *planner.Service
 }
 
 func NewServer(st *store.Store, h *Health, staleAfter time.Duration) *Server {
@@ -58,6 +60,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/disruptions", s.handleDisruptions)
 	mux.HandleFunc("GET /api/routes", s.handleRoutes)
 	mux.HandleFunc("GET /api/routes/{route}/history", s.handleRouteHistory)
+	mux.HandleFunc("GET /api/places", s.handlePlaces)
+	mux.HandleFunc("POST /api/plan", s.handlePlan)
 	mux.HandleFunc("POST /api/subscribe", s.handleSubscribe)
 	mux.HandleFunc("GET /api/verify", s.handleVerify)
 	mux.HandleFunc("POST /api/verify", s.handleVerify)
@@ -74,6 +78,7 @@ func withCORS(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Max-Age", "7200")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -88,7 +93,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if !v.OK {
 		code = http.StatusServiceUnavailable
 	}
-	writeJSON(w, code, v)
+	var st *planner.Status
+	if s.planner != nil {
+		x := s.planner.Status()
+		st = &x
+	}
+	// The planner is reported but doesn't decide health: alerts work without it.
+	writeJSON(w, code, struct {
+		HealthView
+		Planner *planner.Status `json:"planner,omitempty"`
+	}{v, st})
 }
 
 // routeRe matches a route number as the feed writes it. Anything else can't

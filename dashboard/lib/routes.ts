@@ -2,8 +2,7 @@
 const NAMES: Record<string, string> = {
   "201": "Red Line",
   "202": "Blue Line",
-  "300": "BRT Airport",
-  "301": "BRT North",
+  "301": "MAX Green",
   "302": "BRT Southeast",
   "303": "MAX Orange",
   "304": "MAX Yellow",
@@ -12,7 +11,7 @@ const NAMES: Record<string, string> = {
 };
 
 const ALIASES: Record<string, string> = {
-  red: "201", redline: "201", blue: "202", blueline: "202", airport: "300",
+  red: "201", redline: "201", blue: "202", blueline: "202", green: "301", maxgreen: "301",
   orange: "303", maxorange: "303", yellow: "304", maxyellow: "304",
   teal: "306", maxteal: "306", purple: "307", maxpurple: "307",
 };

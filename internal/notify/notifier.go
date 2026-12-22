@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	_ "time/tzdata" // the production image may not ship a zone database
 
+	"transit-monitor/internal/calgary"
 	"transit-monitor/internal/email"
 	"transit-monitor/internal/store"
 )
@@ -161,24 +161,16 @@ func matchedRoutes(alertRoutes, subRoutes []string) []string {
 	return out
 }
 
-var calgary = func() *time.Location {
-	loc, err := time.LoadLocation("America/Edmonton")
-	if err != nil {
-		return time.UTC
-	}
-	return loc
-}()
-
 // when describes an alert's active period in Calgary time.
 func when(start, end *time.Time, now time.Time) string {
 	const layout = "Mon Jan 2, 3:04 PM"
 	var parts []string
 	if start != nil && start.After(now) {
-		parts = append(parts, "Starts "+start.In(calgary).Format(layout))
+		parts = append(parts, "Starts "+start.In(calgary.Zone).Format(layout))
 	}
 	// The agency uses far-future end dates to mean "until further notice".
 	if end != nil && end.Before(now.AddDate(1, 0, 0)) {
-		parts = append(parts, "Until "+end.In(calgary).Format(layout))
+		parts = append(parts, "Until "+end.In(calgary.Zone).Format(layout))
 	}
 	return strings.Join(parts, " · ")
 }

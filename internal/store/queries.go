@@ -105,8 +105,8 @@ func (s *Store) RoutesSummary(ctx context.Context, days int) ([]RouteSummary, er
 }
 
 // DayCount is one day's new-disruption count for a route. Day is a plain
-// YYYY-MM-DD string in America/Edmonton — a calendar day for Calgary
-// riders regardless of where the server runs.
+// YYYY-MM-DD string at UTC-6, Calgary's year-round offset since 2026 (see
+// package calgary; a database's own zone list may predate the change).
 type DayCount struct {
 	Day   string `json:"day"`
 	Count int    `json:"count"`
@@ -126,7 +126,7 @@ type HistoryEvent struct {
 func (s *Store) RouteHistory(ctx context.Context, route string, days int) ([]DayCount, []HistoryEvent, error) {
 	daily := []DayCount{}
 	rows, err := s.pool.Query(ctx, `
-		SELECT to_char(e.occurred_at AT TIME ZONE 'America/Edmonton', 'YYYY-MM-DD') AS day, count(*)
+		SELECT to_char(e.occurred_at AT TIME ZONE INTERVAL '-06:00', 'YYYY-MM-DD') AS day, count(*)
 		FROM alert_events e
 		JOIN alerts a ON a.id = e.alert_id
 		WHERE e.kind = 'new'

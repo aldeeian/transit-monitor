@@ -5,7 +5,9 @@
 Real-time delay & disruption monitor for Calgary Transit, built on the City of
 Calgary's public GTFS-Realtime feeds (refreshed every 30s, no API key).
 
-Instead of the noisy raw protobuf feed, it turns service alerts into
+It answers "when should I leave?" for a saved trip, using live bus positions
+where there are any, and offers a backup plan when the usual route is late,
+closed or cancelled. Underneath, it turns service alerts into
 plain-language disruptions you can read, filter by route, and subscribe to by
 email — plus a per-route history so you can see which lines are disrupted most.
 A single Go binary polls the feed, persists normalized events to Postgres,
@@ -14,7 +16,7 @@ the API.
 
 **Live demo:** [dashboard](https://transit-monitor.vercel.app) · [API health](https://transit-monitor.onrender.com/api/health)
 
-![Your routes, with the whole city below](docs/img/dashboard.png)
+![When to leave, with a backup plan](docs/img/dashboard.png)
 *Shown with sample data.*
 
 > The live demo runs on free tiers (Render + Supabase). If the dashboard shows
@@ -83,10 +85,34 @@ With `-db` set (and not `-once`), the binary serves a read-only JSON API
 | `POST /api/subscribe` | start a double-opt-in email subscription (rate-limited per IP and per email) |
 | `GET /api/verify` · `GET /api/unsubscribe` | confirm / cancel a subscription via emailed token link |
 
+## Trip planner
+
+`internal/planner` answers "when should I leave, and what if my bus is out?".
+
+- **Schedule:** the city's GTFS zip (about 2.5 million stop times) is streamed
+  into flat arrays at startup and reloaded daily; the whole process stays near
+  110 MB. No database is involved.
+- **Search:** round-based (RAPTOR) over up to four rides, with walking to,
+  between and from stops. A change has to save five minutes to be worth making.
+  Checked against a separate brute-force connection scan on 150 random trips.
+- **Live times:** trip updates are matched to a specific run of a specific day,
+  and are only used if they are plausible for it. This matters because of the
+  date bug below. Fetched on demand, at most every 30 seconds.
+- **Closures:** stops an alert says are closed are not used for that route,
+  including ones named only in the alert text.
+- **Backup:** the search is repeated without any route the first answer uses.
+- **Privacy:** saved trips live in the browser. The plan request is a POST, so
+  locations stay out of URLs, and nothing about it is stored.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/places?q=chinook` | stations and stops matching a name or number |
+| `POST /api/plan` | `{"from":{"lat","lon"},"to":{"lat","lon"},"walk_min":5,"arrive_by":"08:30"}` gives best, backup and next trips, and what is wrong with the normal one |
+
 ## Dashboard
 
-Built for a rider at a bus stop: add the routes you ride (saved in your browser,
-no account) and the first thing on screen is whether each one has an alert.
+Below the trip planner, add the routes you ride (saved in your browser,
+no account) to see whether each one has an alert.
 Below that is the whole city, worst first, split into what is in effect now and
 what starts later. Each route has its own shareable page with 30 days of
 history. All times are Calgary time wherever the reader is. The page says when
@@ -193,11 +219,17 @@ when the poller goes stale). A paid instance removes the cold start.
 - The proto `effect` field is unset; the true effect is embedded in the
   description HTML as `<div data-effect="DETOUR"></div>`. It's extracted, but an
   explicitly set proto effect still wins.
+- Trip updates have no service date, and in the evening every predicted time is
+  **exactly 24 hours too late** (the local time is paired with the UTC date). On
+  the evening of 2026-12-21 that was about 96% of tracked trips. Taken literally,
+  no bus would ever look live after 6 p.m.
+- Alberta stopped changing clocks in 2026 and stays at UTC-6. Older time zone
+  data disagrees every winter, so the offset is fixed in `internal/calgary`.
 - The feed reports `gtfs_realtime_version: "0.1"` in its header; the payload
   parses fine with standard GTFS-RT v2 bindings.
 
 ## Possible next steps
 
-- Ingest the Trip Updates feed for live vehicle lateness (not just planned alerts).
-- Resolve numeric route IDs to names using the static GTFS schedule dataset.
+- A daily "leave at" message for a saved trip.
+- Record how late each route runs, to show its track record.
 - Web push notifications alongside email.

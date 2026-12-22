@@ -31,7 +31,7 @@ export type HealthView = {
   consecutive_failures: number;
 };
 
-// day is a YYYY-MM-DD string in America/Edmonton (Calgary calendar days).
+// day is a YYYY-MM-DD string Calgary calendar day.
 export type DayCount = { day: string; count: number };
 
 export type HistoryEvent = {
@@ -119,9 +119,11 @@ export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-// Every date is shown in Calgary time, wherever the reader is: the alert text
-// itself says "7 p.m.", and the two must agree.
-export const TZ = "America/Edmonton";
+// Every date is shown in Calgary time, wherever the reader is. Alberta stopped
+// changing clocks in 2026 and stays at UTC-6; phones that haven't been updated
+// still think "America/Edmonton" is an hour behind that in winter, so the
+// offset is named directly. (POSIX signs are reversed: GMT+6 means UTC-6.)
+export const TZ = "Etc/GMT+6";
 
 const dateTime = new Intl.DateTimeFormat("en-CA", {
   timeZone: TZ, weekday: "short", month: "short", day: "numeric",
