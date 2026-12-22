@@ -1,29 +1,41 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import Link from "next/link";
 import "./globals.css";
-import HealthBar from "@/components/HealthBar";
+import Freshness from "@/components/Freshness";
 
 export const metadata: Metadata = {
-  title: "Calgary Transit Monitor",
-  description:
-    "Live delay and disruption monitor for Calgary Transit, built on the city's GTFS-Realtime feeds.",
+  metadataBase: new URL("https://transit-monitor.vercel.app"),
+  title: { default: "Is my Calgary Transit route okay?", template: "%s | Calgary Transit Monitor" },
+  description: "See detours, delays and closures on the Calgary Transit routes you ride, and get an email when something changes.",
+  openGraph: { type: "website", siteName: "Calgary Transit Monitor" },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{ children: React.ReactNode }>) {
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f5f3" },
+    { media: "(prefers-color-scheme: dark)", color: "#131516" },
+  ],
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="en-CA">
       <body>
-        <div className="topbar">
-          <span className="title">
-            <a href="/">CALGARY-TRANSIT-MONITOR</a>
-          </span>
-          <span className="sub">
-            GTFS-RT service alerts · polled every 30s from data.calgary.ca
-          </span>
-          <HealthBar />
-        </div>
-        <div className="wrap">{children}</div>
+        <header>
+          <Link href="/">Calgary Transit Monitor</Link>
+          <Freshness />
+        </header>
+        {children}
+        <footer>
+          <p>
+            Shows alerts Calgary Transit has posted. A bus can still run late without one. All
+            times are Calgary time.
+          </p>
+          <p>
+            Independent project using the City of Calgary's open data, not run by Calgary Transit.{" "}
+            <a href="https://github.com/aldeeian/transit-monitor">Source code</a>
+          </p>
+        </footer>
       </body>
     </html>
   );

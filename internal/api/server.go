@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -24,10 +26,13 @@ type Server struct {
 	sender     email.Sender
 	publicURL  string
 	limiter    *rateLimiter
+	cache      *responseCache
+	dashboard  string // only this origin may subscribe from a browser ("" = any)
+	trustProxy bool
 }
 
 func NewServer(st *store.Store, h *Health, staleAfter time.Duration) *Server {
-	return &Server{store: st, health: h, staleAfter: staleAfter, limiter: newRateLimiter()}
+	return &Server{store: st, health: h, staleAfter: staleAfter, limiter: newRateLimiter(), cache: newResponseCache()}
 }
 
 // EnableSubscriptions turns on the subscribe/verify/unsubscribe endpoints.
@@ -37,6 +42,16 @@ func (s *Server) EnableSubscriptions(sender email.Sender, publicURL string) {
 	s.publicURL = strings.TrimRight(publicURL, "/")
 }
 
+// RestrictSubscribeOrigin limits browser sign-ups to the dashboard, so another
+// site can't make its visitors trigger confirmation emails.
+func (s *Server) RestrictSubscribeOrigin(origin string) {
+	s.dashboard = strings.TrimRight(origin, "/")
+}
+
+// TrustProxy says a reverse proxy sits in front, so its client-IP headers can
+// be used for rate limiting.
+func (s *Server) TrustProxy(v bool) { s.trustProxy = v }
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
@@ -45,12 +60,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/routes/{route}/history", s.handleRouteHistory)
 	mux.HandleFunc("POST /api/subscribe", s.handleSubscribe)
 	mux.HandleFunc("GET /api/verify", s.handleVerify)
+	mux.HandleFunc("POST /api/verify", s.handleVerify)
 	mux.HandleFunc("GET /api/unsubscribe", s.handleUnsubscribe)
+	mux.HandleFunc("POST /api/unsubscribe", s.handleUnsubscribe)
 	return withCORS(mux)
 }
 
 // withCORS allows the browser dashboard on another origin to read the API.
-// GET-only, no credentials, so permissive is fine.
+// Public data and no credentials, so permissive is fine; handleSubscribe
+// checks the origin itself.
 func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -73,13 +91,20 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, code, v)
 }
 
+// routeRe matches a route number as the feed writes it. Anything else can't
+// match a row, so it is refused before it reaches the cache or the database.
+var routeRe = regexp.MustCompile(`^[0-9A-Za-z-]{1,10}$`)
+
 func (s *Server) handleDisruptions(w http.ResponseWriter, r *http.Request) {
-	alerts, err := s.store.ActiveDisruptions(r.Context(), r.URL.Query().Get("route"))
-	if err != nil {
-		serverError(w, "list disruptions", err)
+	route := r.URL.Query().Get("route")
+	if route != "" && !routeRe.MatchString(route) {
+		badRoute(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"disruptions": alerts, "count": len(alerts)})
+	s.cache.serve(w, r, "disruptions/"+route, func() (any, error) {
+		alerts, err := s.store.ActiveDisruptions(context.WithoutCancel(r.Context()), route)
+		return map[string]any{"disruptions": alerts, "count": len(alerts)}, err
+	})
 }
 
 func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request) {
@@ -87,28 +112,30 @@ func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	summary, err := s.store.RoutesSummary(r.Context(), days)
-	if err != nil {
-		serverError(w, "routes summary", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"routes": summary, "days": days})
+	s.cache.serve(w, r, fmt.Sprintf("routes/%d", days), func() (any, error) {
+		summary, err := s.store.RoutesSummary(context.WithoutCancel(r.Context()), days)
+		return map[string]any{"routes": summary, "days": days}, err
+	})
 }
 
 func (s *Server) handleRouteHistory(w http.ResponseWriter, r *http.Request) {
 	route := r.PathValue("route")
+	if !routeRe.MatchString(route) {
+		badRoute(w)
+		return
+	}
 	days, ok := queryDays(w, r)
 	if !ok {
 		return
 	}
-	daily, events, err := s.store.RouteHistory(r.Context(), route, days)
-	if err != nil {
-		serverError(w, "route history", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"route": route, "days": days, "daily": daily, "events": events,
+	s.cache.serve(w, r, fmt.Sprintf("history/%s/%d", route, days), func() (any, error) {
+		daily, events, err := s.store.RouteHistory(context.WithoutCancel(r.Context()), route, days)
+		return map[string]any{"route": route, "days": days, "daily": daily, "events": events}, err
 	})
+}
+
+func badRoute(w http.ResponseWriter) {
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that doesn't look like a route number"})
 }
 
 // queryDays parses ?days=N, clamped to [1, 90], default 14 when absent. A

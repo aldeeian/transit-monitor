@@ -14,7 +14,10 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"transit-monitor/internal/api"
@@ -34,11 +37,13 @@ func main() {
 	dashURL := flag.String("dashboard-url", envOr("DASHBOARD_URL", "http://127.0.0.1:3000"), "dashboard base URL for email links")
 	emailFrom := flag.String("email-from", envOr("EMAIL_FROM", "Transit Monitor <onboarding@resend.dev>"), "From address for outgoing email")
 	outbox := flag.String("outbox", ".outbox", "dir for dev-mode emails (used when RESEND_API_KEY is unset)")
+	emailLimit := flag.Int("email-daily-limit", envInt("EMAIL_DAILY_LIMIT", 80), "alert emails per UTC day (0 = no limit); keep it under the provider's quota to leave room for confirmations")
+	trustProxy := flag.Bool("trust-proxy", envOr("TRUST_PROXY", "") == "true", "read the client IP from proxy headers (only behind a reverse proxy)")
 	flag.Parse()
 
 	log.SetFlags(log.Ltime)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	fetcher := gtfsrt.NewFetcher(*alertsURL)
@@ -74,19 +79,27 @@ func main() {
 	if st != nil {
 		notifier = &notify.Notifier{
 			Store: st, Sender: sender,
-			PublicURL: strings.TrimRight(*publicURL, "/"),
-			Dashboard: strings.TrimRight(*dashURL, "/"),
+			PublicURL:  strings.TrimRight(*publicURL, "/"),
+			Dashboard:  strings.TrimRight(*dashURL, "/"),
+			DailyLimit: *emailLimit,
 		}
 	}
 
 	health := &api.Health{}
 	apiErrCh := make(chan error, 1)
-	if *listen != "" && st != nil && !*once {
+	serving := *listen != "" && st != nil && !*once
+	if serving {
 		// Health goes stale after 3 missed polls.
 		srv := api.NewServer(st, health, 3**interval)
 		srv.EnableSubscriptions(sender, *publicURL)
+		srv.RestrictSubscribeOrigin(*dashURL)
+		srv.TrustProxy(*trustProxy)
 		go func() { apiErrCh <- srv.Run(ctx, *listen) }()
 	}
+
+	var notifying sync.Mutex
+	var passes sync.WaitGroup
+	guard := gtfsrt.DropGuard{MaxHolds: 10}
 
 	poll := func() {
 		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -108,6 +121,12 @@ func main() {
 			}
 			prev = gtfsrt.FingerprintMap(events)
 			health.RecordSuccess(ts, len(events))
+			return
+		}
+
+		if guard.Hold(len(prev), len(events)) {
+			log.Printf("WARN feed dropped from %d to %d alerts at once, waiting for it to settle", len(prev), len(events))
+			health.RecordSuccess(ts, len(prev))
 			return
 		}
 
@@ -138,18 +157,28 @@ func main() {
 		prev = gtfsrt.FingerprintMap(events)
 		health.RecordSuccess(ts, len(events))
 
-		// Notify on the poll cadence: anything just written (or left over
-		// from a previous failed pass) goes out now.
-		if notifier != nil {
-			n, err := notifier.Run(fctx)
-			if n > 0 {
-				log.Printf("notify: sent %d email(s)", n)
-			}
-			if err != nil {
-				log.Printf("ERROR notify (will retry next tick): %v", err)
-			}
+		// Notify on the poll cadence, but off the poll loop: a hundred slow
+		// sends must not delay the next poll. A pass still running when the
+		// next poll lands simply carries on; it picks up new events next time.
+		if notifier != nil && notifying.TryLock() {
+			passes.Add(1)
+			go func() {
+				defer passes.Done()
+				defer notifying.Unlock()
+				nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+				defer cancel()
+				context.AfterFunc(ctx, func() { time.AfterFunc(8*time.Second, cancel) })
+				n, err := notifier.Run(nctx)
+				if n > 0 {
+					log.Printf("notify: sent %d email(s)", n)
+				}
+				if err != nil {
+					log.Printf("ERROR notify (will retry): %v", err)
+				}
+			}()
 		}
 	}
+	defer passes.Wait() // finish or time out before the store closes
 
 	poll()
 	if *once {
@@ -163,6 +192,9 @@ func main() {
 		select {
 		case <-ctx.Done():
 			log.Printf("shutting down")
+			if serving {
+				<-apiErrCh // let open requests finish
+			}
 			return
 		case err := <-apiErrCh:
 			// A dead API (port taken, listener closed) must not leave the
@@ -183,6 +215,13 @@ func main() {
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	if n, err := strconv.Atoi(os.Getenv(key)); err == nil {
+		return n
 	}
 	return fallback
 }

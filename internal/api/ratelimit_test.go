@@ -57,11 +57,18 @@ func TestRateLimiterPrune(t *testing.T) {
 func TestClientIP(t *testing.T) {
 	r := httptest.NewRequest("POST", "/api/subscribe", nil)
 	r.RemoteAddr = "10.0.0.7:1234"
-	if ip := clientIP(r); ip != "10.0.0.7" {
-		t.Errorf("RemoteAddr ip = %q", ip)
+	if ip := clientIP(r, true); ip != "10.0.0.7" {
+		t.Errorf("no headers: ip = %q", ip)
 	}
 	r.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.1")
-	if ip := clientIP(r); ip != "203.0.113.9" {
-		t.Errorf("XFF ip = %q", ip)
+	if ip := clientIP(r, false); ip != "10.0.0.7" {
+		t.Errorf("headers must be ignored without a proxy, got %q", ip)
+	}
+	if ip := clientIP(r, true); ip != "203.0.113.9" {
+		t.Errorf("XFF fallback ip = %q", ip)
+	}
+	r.Header.Set("CF-Connecting-IP", "198.51.100.4")
+	if ip := clientIP(r, true); ip != "198.51.100.4" {
+		t.Errorf("a forged X-Forwarded-For must not win, got %q", ip)
 	}
 }

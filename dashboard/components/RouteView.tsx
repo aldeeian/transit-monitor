@@ -1,138 +1,73 @@
 "use client";
 
-import Link from "next/link";
 import {
-  Disruption,
-  HistoryResponse,
-  getJSON,
-  severity,
-  shortDate,
-  relTime,
+  Disruption, HistoryResponse, calgaryDateTime, getJSON, plural, sentence, severity, splitByTime,
 } from "@/lib/api";
+import { routeName } from "@/lib/routes";
+import { useMyRoutes } from "@/lib/useMyRoutes";
 import { usePolledData } from "@/lib/usePolledData";
+import AlertList from "@/components/AlertList";
 import BarChart from "@/components/BarChart";
+import RoutePlate from "@/components/RoutePlate";
+
+const DAYS = 30;
+const KIND: Record<string, string> = { new: "Posted", updated: "Changed", resolved: "Ended" };
 
 export default function RouteView({ route }: { route: string }) {
+  const id = encodeURIComponent(route);
   const { data, error } = usePolledData(
-    async () => {
-      const [d, h] = await Promise.all([
-        getJSON<{ disruptions: Disruption[] }>(
-          `/api/disruptions?route=${encodeURIComponent(route)}`,
-        ),
-        getJSON<HistoryResponse>(
-          `/api/routes/${encodeURIComponent(route)}/history?days=14`,
-        ),
-      ]);
-      return { active: d.disruptions, history: h };
-    },
-    30_000,
-    [route],
-  );
-  const active = data?.active ?? null;
-  const history = data?.history ?? null;
-
-  if (error && !active) {
-    return (
-      <p className="empty">
-        could not load route {route} — is the ingest service running? ({error})
-      </p>
-    );
-  }
-  if (!active || !history) return <p className="empty">loading…</p>;
+    () => getJSON<{ disruptions: Disruption[] }>(`/api/disruptions?route=${id}`), 30_000, [route]);
+  const { data: history } = usePolledData(
+    () => getJSON<HistoryResponse>(`/api/routes/${id}/history?days=${DAYS}`), 5 * 60_000, [route]);
+  const { routes: mine, add, remove } = useMyRoutes();
+  const saved = mine.includes(route);
+  const { now, later } = splitByTime(data?.disruptions ?? []);
+  const worst = now[0];
+  const total = history?.daily.reduce((n, d) => n + d.count, 0) ?? 0;
 
   return (
     <main>
-      <h1 style={{ marginTop: 24 }}>
-        Route {route}{" "}
-        <span className="count-note">
-          — {active.length} active disruption{active.length === 1 ? "" : "s"} ·{" "}
-          <Link href="/">all routes</Link>
-        </span>
-      </h1>
+      <section className="routehead">
+        <RoutePlate route={route} big />
+        <div>
+          <p className="when">{routeName(route) ?? `Route ${route}`}</p>
+          <h1 className={worst ? `effect ${severity(worst.effect)}` : "effect clear"}>
+            {!data ? (error ? "Can't reach the server yet" : "Checking")
+              : worst ? sentence(worst.effect) + (now.length > 1 ? ` and ${plural(now.length - 1, "other alert")}` : "")
+              : "No alerts now"}
+          </h1>
+        </div>
+        <button type="button" className={saved ? "quiet" : undefined} onClick={() => (saved ? remove(route) : add(route))}>
+          {saved ? "Remove from your routes" : "Add to your routes"}
+        </button>
+      </section>
 
-      <h2>Current</h2>
-      {active.length === 0 && (
-        <p className="empty">no active disruptions on route {route}</p>
-      )}
-      {active.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th className="nowrap">effect</th>
-              <th>disruption</th>
-              <th className="nowrap">window</th>
-            </tr>
-          </thead>
-          <tbody>
-            {active.map((d) => (
-              <tr key={d.id}>
-                <td className="nowrap">
-                  <span className={`badge ${severity(d.effect)}`}>{d.effect}</span>
-                </td>
-                <td>
-                  {d.header}
-                  {d.description && d.description !== d.header && (
-                    <pre
-                      className="desc"
-                      style={{ whiteSpace: "pre-wrap", margin: "8px 0 0", fontFamily: "inherit" }}
-                    >
-                      {d.description}
-                    </pre>
-                  )}
-                </td>
-                <td className="nowrap mono-num desc">
-                  {shortDate(d.starts_at)}
-                  <br />→ {shortDate(d.ends_at)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {now.length > 0 && <AlertList alerts={now} hideRoute={route} />}
+      {later.length > 0 && (
+        <section>
+          <h2>Starting later</h2>
+          <AlertList alerts={later} hideRoute={route} />
+        </section>
       )}
 
-      <h2>
-        New disruptions per day{" "}
-        <span className="count-note">— last {history.days} days</span>
-      </h2>
-      <BarChart daily={history.daily} days={history.days} />
-
-      <h2>
-        Event log{" "}
-        <span className="count-note">
-          — every state change we recorded (last {history.days} days)
-        </span>
-      </h2>
-      {history.events.length === 0 ? (
-        <p className="empty">no recorded events yet</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th className="nowrap">when</th>
-              <th className="nowrap">change</th>
-              <th className="nowrap">effect</th>
-              <th>disruption</th>
-            </tr>
-          </thead>
-          <tbody>
-            {history.events.map((e, i) => (
-              <tr key={`${e.alert_id}-${e.kind}-${i}`}>
-                <td className="nowrap mono-num desc" title={e.occurred_at}>
-                  {relTime(e.occurred_at)}
-                </td>
-                <td className="nowrap">
-                  <span
-                    className={`badge ${e.kind === "resolved" ? "gray" : e.kind === "new" ? "amber" : "gray"}`}
-                  >
-                    {e.kind}
-                  </span>
-                </td>
-                <td className="nowrap desc">{e.effect}</td>
-                <td className="desc">{e.header || e.alert_id}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {history && (
+        <section>
+          <h2>{total === 0 ? `No new alerts in ${DAYS} days` : `${plural(total, "new alert")} in ${DAYS} days`}</h2>
+          {total > 0 && <BarChart daily={history.daily} days={history.days} />}
+          {history.events.length > 0 && (
+            <details>
+              <summary>What changed, and when</summary>
+              <ol className="log">
+                {history.events.map((e, i) => (
+                  <li key={i}>
+                    <span className="when">{calgaryDateTime(e.occurred_at)}</span>
+                    <span><strong>{KIND[e.kind] ?? e.kind}</strong> {e.header || e.effect}</span>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+        </section>
       )}
     </main>
   );

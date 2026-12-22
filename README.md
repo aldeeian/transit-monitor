@@ -14,7 +14,8 @@ the API.
 
 **Live demo:** [dashboard](https://transit-monitor.vercel.app) · [API health](https://transit-monitor.onrender.com/api/health)
 
-![Dashboard](docs/img/dashboard.png)
+![Your routes, with the whole city below](docs/img/dashboard.png)
+*Shown with sample data.*
 
 > The live demo runs on free tiers (Render + Supabase). If the dashboard shows
 > `STALE`/`OFFLINE` or the API is slow on the first hit, the backend is waking
@@ -84,13 +85,13 @@ With `-db` set (and not `-once`), the binary serves a read-only JSON API
 
 ## Dashboard
 
-Ops-tool aesthetic on purpose: dense left-aligned tables, monospace, muted
-GitHub-dark palette, status colors that carry meaning (red = no service,
-amber = delays/detours, gray = informational; always paired with text).
-Views: active disruptions (filter by text/route chips, sort, click a row for
-full detail), per-route page (current status + daily new-disruption bar chart +
-event log), and an always-visible health strip — LIVE / STALE / OFFLINE with
-last-poll age, so the site is honest about its own data freshness.
+Built for a rider at a bus stop: add the routes you ride (saved in your browser,
+no account) and the first thing on screen is whether each one has an alert.
+Below that is the whole city, worst first, split into what is in effect now and
+what starts later. Each route has its own shareable page with 30 days of
+history. All times are Calgary time wherever the reader is. The page says when
+the data was last checked and warns when it is out of date. "No alerts" is
+never worded as "on time", because the alerts feed can't know that.
 
 ## Design decisions
 
@@ -105,9 +106,18 @@ last-poll age, so the site is honest about its own data freshness.
   dead ingester surfaces to uptime monitoring and to the dashboard's health
   strip instead of serving stale data as if it were fresh.
 - **Abuse limits on subscribe.** The subscribe endpoint sends email, so it's
-  rate-limited **5 requests/hour per IP and 3/day per email address** (in-memory
-  sliding window, X-Forwarded-For aware behind the proxy), on top of double
-  opt-in — so it can't be used to spam arbitrary inboxes.
+  rate-limited **5 requests/hour per IP, 3/day per email address and 60/day
+  overall** (in-memory sliding window), on top of double opt-in. Behind Render
+  the client IP comes from `CF-Connecting-IP`; the first `X-Forwarded-For` entry
+  can be forged there.
+- **Load doesn't follow traffic.** Responses are cached in memory for 10 seconds,
+  gzipped, and revalidated with ETags, so 10 or 1,000 open tabs cost the database
+  the same handful of queries a minute. Hidden tabs stop polling.
+- **A feed blip isn't news.** If most alerts vanish in one poll, the poller waits
+  up to 10 polls before believing it. Otherwise one empty response would resolve
+  everything and then email every subscriber again when the feed came back.
+- **Headlines are derived, fingerprints are not.** Improving the headline rule
+  refreshes stored text without logging fake "updated" events.
 - **NULL-safe ingestion.** The live feed sends route-less/stop-less alerts;
   nil slices are coalesced to empty arrays so they don't violate `NOT NULL`.
   This bug is pinned by a regression test (`store_test.go`,
@@ -130,14 +140,19 @@ knowing:
 ## Email alerts
 
 - Subscribe with an email + routes → **double opt-in**: a confirmation email
-  with a verify link; zero alerts until clicked. Re-subscribing (even to change
-  routes) rotates the token and requires re-confirmation.
+  with a link to a page with a confirm button. Opening the link changes nothing
+  by itself, since mail scanners open links too. Changing the routes of a
+  confirmed address needs a signed link sent to that address, and the current
+  alerts keep running until it is used.
 - The notifier runs on the poll cadence (no second poller): new `alert_events`
   rows are matched to verified subscriptions by route overlap and claimed + sent
   in a single transaction (`notifications_sent` log) — a restart mid-batch can't
   duplicate, a failed send retries next pass.
+- Each subscriber gets one email per pass covering all their new alerts. Alert
+  emails stop at `EMAIL_DAILY_LIMIT` a day (default 80), most serious first, and
+  the rest wait for the next UTC day unless the alert ends first.
 - New subscribers don't get the existing backlog (events predating verification
-  are excluded). Every alert has a **one-click unsubscribe** link (no login).
+  are excluded). Every email has an unsubscribe link (no login).
 - Sender: Resend when `RESEND_API_KEY` is set (free tier: 3k/month, 100/day;
   unverified domains can only send to your own account email); otherwise dev
   mode writes `.html` files to `-outbox` (default `.outbox/`).
@@ -154,6 +169,8 @@ static build). Environment variables:
 - `RESEND_API_KEY` — enables real email sending.
 - `PUBLIC_URL` — the API's public base URL, used in email verify/unsubscribe links.
 - `DASHBOARD_URL` — the dashboard base URL, used in "view status" email links.
+- `TRUST_PROXY` — `true` behind a reverse proxy, so rate limits see the real client IP.
+- `EMAIL_DAILY_LIMIT` — alert emails per UTC day (default 80, 0 = no limit).
 - `PORT` — read automatically when the platform provides it.
 
 A free Render web service sleeps after 15 idle minutes; an UptimeRobot ping on

@@ -87,8 +87,9 @@ func NormalizeAlerts(msg *gtfs.FeedMessage) []Event {
 			}
 		}
 		// Calgary quirk: header_text is present but empty; synthesize a
-		// headline from the first sentence of the description.
-		if ev.Header == "" {
+		// headline from the description.
+		synthesized := ev.Header == ""
+		if synthesized {
 			ev.Header = headline(ev.Description)
 		}
 
@@ -120,7 +121,11 @@ func NormalizeAlerts(msg *gtfs.FeedMessage) []Event {
 			}
 		}
 
-		ev.Fingerprint = fingerprint(ev)
+		hashed := ev
+		if synthesized {
+			hashed.Header = fingerprintHeadline(ev.Description)
+		}
+		ev.Fingerprint = fingerprint(hashed)
 		events = append(events, ev)
 	}
 	return events
@@ -182,27 +187,6 @@ func stripHTML(s string) string {
 	s = strings.Join(lines, "\n")
 	s = blankLinesRe.ReplaceAllString(s, "\n\n")
 	return strings.TrimSpace(s)
-}
-
-// headline returns the first sentence (or line) of plain text, capped so it
-// reads as a one-line summary.
-func headline(plain string) string {
-	line := plain
-	if i := strings.IndexByte(line, '\n'); i >= 0 {
-		line = line[:i]
-	}
-	line = strings.TrimSpace(line)
-	if i := strings.Index(line, ". "); i >= 0 && i < 160 {
-		return line[:i+1]
-	}
-	if len(line) > 160 {
-		cut := line[:160]
-		if j := strings.LastIndexByte(cut, ' '); j > 0 {
-			cut = cut[:j]
-		}
-		return cut + "…"
-	}
-	return line
 }
 
 func sortedKeys(set map[string]bool) []string {

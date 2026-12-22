@@ -3,11 +3,11 @@
 import { useEffect, useState, type DependencyList } from "react";
 
 /**
- * Fetches once on mount and then re-fetches on a fixed interval, keeping the
- * last successful value on screen if a later poll fails (so a transient blip
- * doesn't blank the UI). `error` holds the message of the most recent failed
- * attempt (or null when the last attempt succeeded), so views can show why.
- * Shared by every auto-refreshing view.
+ * Fetches on mount and then on a fixed interval, keeping the last good value
+ * on screen if a later poll fails. Polling stops while the tab is hidden and
+ * catches up the moment it is shown again: riders glance at this and put the
+ * phone away. Until the first success it retries every 5s, because a sleeping
+ * free-tier backend needs up to a minute to wake.
  */
 export function usePolledData<T>(
   loader: () => Promise<T>,
@@ -19,22 +19,35 @@ export function usePolledData<T>(
 
   useEffect(() => {
     let stopped = false;
+    let loaded = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
     const load = async () => {
+      clearTimeout(timer);
       try {
         const next = await loader();
-        if (!stopped) {
-          setData(next);
-          setError(null);
-        }
+        if (stopped) return;
+        loaded = true;
+        setData(next);
+        setError(null);
       } catch (e) {
-        if (!stopped) setError(e instanceof Error ? e.message : String(e));
+        if (stopped) return;
+        setError(e instanceof Error ? e.message : String(e));
       }
+      clearTimeout(timer);
+      if (!document.hidden) timer = setTimeout(load, loaded ? intervalMs : 5_000);
     };
+    const onVisibility = () => {
+      if (document.hidden) clearTimeout(timer);
+      else load();
+    };
+
     load();
-    const iv = setInterval(load, intervalMs);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopped = true;
-      clearInterval(iv);
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);

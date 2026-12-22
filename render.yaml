@@ -17,3 +17,9 @@ services:
         sync: false # https://<this-service>.onrender.com
       - key: DASHBOARD_URL
         sync: false # https://<dashboard>.vercel.app
+      # Render sits behind Cloudflare, which sets the client IP header.
+      - key: TRUST_PROXY
+        value: "true"
+      # Resend's free plan allows 100 emails a day; the rest is for confirmations.
+      - key: EMAIL_DAILY_LIMIT
+        value: "80"

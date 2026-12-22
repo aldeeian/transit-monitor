@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { DayCount } from "@/lib/api";
+import { DayCount, lastDays } from "@/lib/api";
 
 /**
  * Daily new-disruption counts as a single-series SVG bar chart. Fills in
@@ -21,25 +21,12 @@ export default function BarChart({
   );
 
   const series = useMemo(() => {
-    // API days are YYYY-MM-DD strings in America/Edmonton; build the axis
-    // with the same string keys so no Date-parsing timezone shift creeps in.
-    const key = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const byDay = new Map(daily.map((d) => [d.day, d.count]));
-    const out: { label: string; count: number }[] = [];
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      out.push({
-        label: d.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-        count: byDay.get(key(d)) ?? 0,
-      });
-    }
-    return out;
+    return lastDays(days).map(({ key, label }) => ({ label, count: byDay.get(key) ?? 0 }));
   }, [daily, days]);
 
-  const W = 720;
-  const H = 180;
+  const W = 360;
+  const H = 150;
   const padL = 28;
   const padB = 22;
   const padT = 14;
@@ -52,7 +39,7 @@ export default function BarChart({
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label={`New disruptions per day over the last ${days} days`}
+        aria-label={`New alerts per day over the last ${days} days`}
         style={{ width: "100%", height: "auto", display: "block" }}
       >
         {/* recessive gridline at max */}
@@ -61,10 +48,10 @@ export default function BarChart({
           x2={W}
           y1={padT}
           y2={padT}
-          stroke="var(--border)"
+          stroke="var(--line)"
           strokeDasharray="3 3"
         />
-        <text x={0} y={padT + 4} fill="var(--faint)" fontSize="10">
+        <text x={0} y={padT + 4} fill="var(--muted)" fontSize="12">
           {max}
         </text>
         <line
@@ -72,7 +59,7 @@ export default function BarChart({
           x2={W}
           y1={H - padB}
           y2={H - padB}
-          stroke="var(--border)"
+          stroke="var(--line)"
         />
         {series.map((s, i) => {
           const h = s.count === 0 ? 0 : ((H - padB - padT) * s.count) / max;
@@ -91,7 +78,7 @@ export default function BarChart({
                   setTip({
                     x: e.clientX,
                     y: e.clientY,
-                    text: `${s.label}: ${s.count} new disruption${s.count === 1 ? "" : "s"}`,
+                    text: `${s.label}: ${s.count} new alert${s.count === 1 ? "" : "s"}`,
                   })
                 }
                 onMouseLeave={() => setTip(null)}
@@ -104,7 +91,7 @@ export default function BarChart({
                       L ${x + bw - 6} ${y}
                       Q ${x + bw - 2} ${y} ${x + bw - 2} ${y + 4}
                       L ${x + bw - 2} ${H - padB} Z`}
-                  fill="var(--accent)"
+                  fill="var(--bar)"
                   pointerEvents="none"
                 />
               )}
@@ -113,20 +100,20 @@ export default function BarChart({
                   x={x + (bw - 2) / 2}
                   y={y - 4}
                   fill="var(--muted)"
-                  fontSize="10"
+                  fontSize="12"
                   textAnchor="middle"
                   pointerEvents="none"
                 >
                   {s.count}
                 </text>
               )}
-              {(i === 0 || i === series.length - 1 || i % 7 === 0) && (
+              {(series.length - 1 - i) % 7 === 0 && (
                 <text
-                  x={padL + i * bw + bw / 2}
+                  x={i === series.length - 1 ? W : padL + i * bw + bw / 2}
                   y={H - 6}
-                  fill="var(--faint)"
-                  fontSize="10"
-                  textAnchor="middle"
+                  fill="var(--muted)"
+                  fontSize="12"
+                  textAnchor={i === series.length - 1 ? "end" : "middle"}
                 >
                   {s.label}
                 </text>

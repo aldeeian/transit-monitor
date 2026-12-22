@@ -52,7 +52,7 @@ export type HistoryResponse = {
 export async function getJSON<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
+    res = await fetch(`${API_BASE}${path}`, { cache: "no-cache" });
   } catch {
     throw new Error(`${path}: api unreachable`);
   }
@@ -79,37 +79,95 @@ function errorDetail(body: string): string {
   return "";
 }
 
-/** Maps a backend effect string to a severity bucket for status colors. */
-export function severity(effect: string): "red" | "amber" | "gray" {
-  if (effect.includes("no service")) return "red";
-  if (
-    effect.includes("delay") ||
-    effect.includes("detour") ||
-    effect.includes("reduced") ||
-    effect.includes("stop moved") ||
-    effect.includes("modified") ||
-    effect.includes("accessibility")
-  ) {
-    return "amber";
-  }
-  return "gray";
+export type Severity = "stop" | "slow" | "change";
+
+/** How badly an alert affects a trip; drives order and color, never alone. */
+export function severity(effect: string): Severity {
+  if (effect.includes("no service")) return "stop";
+  if (effect.includes("delay") || effect.includes("reduced")) return "slow";
+  return "change";
 }
 
-export function relTime(iso: string | null): string {
-  if (!iso) return "–";
-  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return `${Math.floor(s)}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+const rank: Record<Severity, number> = { stop: 0, slow: 1, change: 2 };
+
+/** Worst first; within a level, the most recently started first. */
+export function byImpact(a: Disruption, b: Disruption): number {
+  return (
+    rank[severity(a.effect)] - rank[severity(b.effect)] ||
+    (b.starts_at ?? b.first_seen_at).localeCompare(a.starts_at ?? a.first_seen_at)
+  );
 }
 
-export function shortDate(iso: string | null): string {
-  if (!iso) return "–";
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
+export function isUpcoming(d: Disruption): boolean {
+  return d.starts_at !== null && new Date(d.starts_at).getTime() > Date.now();
+}
+
+/** Splits alerts into ones in effect now and ones that start later. */
+export function splitByTime(list: Disruption[]) {
+  const now = list.filter((d) => !isUpcoming(d)).sort(byImpact);
+  const later = list
+    .filter(isUpcoming)
+    .sort((a, b) => a.starts_at!.localeCompare(b.starts_at!));
+  return { now, later };
+}
+
+export function sentence(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+// Every date is shown in Calgary time, wherever the reader is: the alert text
+// itself says "7 p.m.", and the two must agree.
+export const TZ = "America/Edmonton";
+
+const dateTime = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TZ, weekday: "short", month: "short", day: "numeric",
+  hour: "numeric", minute: "2-digit",
+});
+const dayOnly = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TZ, month: "short", day: "numeric",
+});
+const isoDay = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+const YEAR = 365 * 86400_000;
+
+/** "Starts Fri, Oct 2, 7:00 p.m., until ..." for one alert. */
+export function whenText(d: Disruption): string {
+  const parts: string[] = [];
+  if (isUpcoming(d)) parts.push(`Starts ${dateTime.format(new Date(d.starts_at!))}`);
+  if (d.ends_at) {
+    const end = new Date(d.ends_at);
+    // The city uses far-off end dates to mean "until further notice".
+    if (end.getTime() - Date.now() < YEAR) parts.push(`until ${dateTime.format(end)}`);
+    else parts.push("until further notice");
+  } else parts.push("no end date given");
+  return sentence(parts.join(", "));
+}
+
+export function calgaryDateTime(iso: string): string {
+  return dateTime.format(new Date(iso));
+}
+
+/** The last n Calgary calendar days, oldest first. */
+export function lastDays(n: number): { key: string; label: string }[] {
+  // Noon UTC on the Calgary date keeps day arithmetic clear of DST shifts.
+  const today = new Date(`${isoDay.format(new Date())}T18:00:00Z`).getTime();
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(today - (n - 1 - i) * 86400_000);
+    return { key: isoDay.format(d), label: dayOnly.format(d) };
   });
+}
+
+export function ago(iso: string | null): string {
+  if (!iso) return "never";
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${plural(Math.floor(s / 86400), "day")} ago`;
 }

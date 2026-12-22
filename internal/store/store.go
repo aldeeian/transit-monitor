@@ -114,6 +114,18 @@ func (s *Store) ApplyPoll(ctx context.Context, d gtfsrt.DiffResult, current []gt
 			`UPDATE alerts SET last_seen_at = now() WHERE id = ANY($1)`, ids); err != nil {
 			return fmt.Errorf("touch last_seen: %w", err)
 		}
+		// Headlines are derived text, so an improved headline rule reaches
+		// alerts that are already stored without counting as an agency update.
+		headers := make([]string, len(current))
+		for i, ev := range current {
+			headers[i] = ev.Header
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE alerts a SET header = c.header
+			FROM unnest($1::text[], $2::text[]) AS c(id, header)
+			WHERE a.id = c.id AND a.header <> c.header`, ids, headers); err != nil {
+			return fmt.Errorf("refresh headers: %w", err)
+		}
 	}
 
 	return tx.Commit(ctx)

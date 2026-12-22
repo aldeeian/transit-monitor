@@ -147,6 +147,32 @@ func TestAPI(t *testing.T) {
 		}
 	})
 
+	t.Run("cached, compressed and revalidated", func(t *testing.T) {
+		fetch := func(hdr map[string]string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/api/disruptions", nil)
+			for k, v := range hdr {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+		first := fetch(nil)
+		etag := first.Header().Get("ETag")
+		if rec := fetch(map[string]string{"If-None-Match": etag}); etag == "" || rec.Code != 304 || rec.Body.Len() != 0 {
+			t.Errorf("revalidation: etag=%q code=%d", etag, rec.Code)
+		}
+		if rec := fetch(map[string]string{"Accept-Encoding": "gzip"}); rec.Header().Get("Content-Encoding") != "gzip" {
+			t.Error("response not compressed")
+		}
+	})
+
+	t.Run("bad route rejected", func(t *testing.T) {
+		if code, _ := get(t, h, "/api/disruptions?route=999999999999"); code != 400 {
+			t.Errorf("code=%d, want 400", code)
+		}
+	})
+
 	t.Run("cors header", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 		rec := httptest.NewRecorder()

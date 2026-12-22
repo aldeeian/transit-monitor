@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,6 +60,7 @@ func subscribeServer(t *testing.T, st *store.Store) (http.Handler, *recordingSen
 	t.Helper()
 	sender := &recordingSender{}
 	srv := NewServer(st, &Health{}, time.Minute)
+	srv.TrustProxy(true) // tests pick their IP with X-Forwarded-For
 	srv.EnableSubscriptions(sender, "https://api.example.com/")
 	if srv.publicURL != "https://api.example.com" {
 		t.Fatalf("publicURL = %q, want trailing slash trimmed", srv.publicURL)
@@ -213,35 +215,96 @@ func TestVerifyAndUnsubscribePages(t *testing.T) {
 	_, _, mailBody := sender.last()
 	token := tokenFrom(t, mailBody)
 
-	getHTML := func(path string) (int, string) {
+	do := func(method, path string) (int, string) { return page(t, h, method, path) }
+
+	// Opening the link (as a mail scanner does) must not confirm anything.
+	code, body := do("GET", "/api/verify?token="+token)
+	if code != http.StatusOK || !strings.Contains(body, "Turn on alerts") {
+		t.Fatalf("confirm page: code=%d body=%s", code, body)
+	}
+	if _, err := st.VerifiedSubscription(context.Background(), "pages@b.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("a GET must not confirm the subscription")
+	}
+
+	code, body = do("POST", "/api/verify?token="+token)
+	if code != http.StatusOK || !strings.Contains(body, "Alerts are on") ||
+		!strings.Contains(body, "3, 10") || !strings.Contains(body, "pages@b.com") {
+		t.Fatalf("verify: code=%d body=%s", code, body)
+	}
+	if code, body = do("GET", "/api/verify?token=bogus"); code != http.StatusNotFound || !strings.Contains(body, "no longer works") {
+		t.Fatalf("bad token: code=%d body=%s", code, body)
+	}
+
+	if code, body = do("GET", "/api/unsubscribe?token="+token); code != http.StatusOK || !strings.Contains(body, "Stop these alerts?") {
+		t.Fatalf("unsubscribe page: code=%d body=%s", code, body)
+	}
+	if _, err := st.VerifiedSubscription(context.Background(), "pages@b.com"); err != nil {
+		t.Fatal("a GET must not unsubscribe anyone")
+	}
+	if code, body = do("POST", "/api/unsubscribe?token="+token); code != http.StatusOK || !strings.Contains(body, "pages@b.com") {
+		t.Fatalf("unsubscribe: code=%d body=%s", code, body)
+	}
+	if code, body = do("POST", "/api/unsubscribe?token="+token); code != http.StatusNotFound || !strings.Contains(body, "Already unsubscribed") {
+		t.Fatalf("second unsubscribe: code=%d body=%s", code, body)
+	}
+}
+
+func page(t *testing.T, h http.Handler, method, path string) (int, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("%s content-type = %q, want html", path, ct)
+	}
+	return rec.Code, rec.Body.String()
+}
+
+// Someone else typing your address into the form must not stop your alerts.
+func TestResubscribeLeavesConfirmedAlertsRunning(t *testing.T) {
+	st := emptyStore(t)
+	h, sender := subscribeServer(t, st)
+	ctx := context.Background()
+
+	postSubscribe(t, h, "10.5.0.1", `{"email":"me@b.com","routes":["3"]}`)
+	_, _, mailBody := sender.last()
+	page(t, h, "POST", "/api/verify?token="+tokenFrom(t, mailBody))
+
+	postSubscribe(t, h, "10.5.0.2", `{"email":"me@b.com","routes":["90","201"]}`)
+	sub, err := st.VerifiedSubscription(ctx, "me@b.com")
+	if err != nil || strings.Join(sub.Routes, ",") != "3" {
+		t.Fatalf("subscription changed before confirming: %+v, %v", sub, err)
+	}
+
+	_, _, mailBody = sender.last()
+	link := html.UnescapeString(mailBody[strings.Index(mailBody, "/api/verify?"):])
+	link = link[:strings.IndexByte(link, '"')]
+	if code, _ := page(t, h, "POST", strings.Replace(link, "90%2C201", "90%2C202", 1)); code != http.StatusNotFound {
+		t.Errorf("tampered link: code=%d, want 404", code)
+	}
+	if code, body := page(t, h, "GET", link); code != http.StatusOK || !strings.Contains(body, "Change routes") {
+		t.Fatalf("change page: code=%d body=%s", code, body)
+	}
+	if code, body := page(t, h, "POST", link); code != http.StatusOK {
+		t.Fatalf("change: code=%d body=%s", code, body)
+	}
+	sub, _ = st.VerifiedSubscription(ctx, "me@b.com")
+	if strings.Join(sub.Routes, ",") != "90,201" {
+		t.Errorf("routes = %v after confirming", sub.Routes)
+	}
+}
+
+func TestSubscribeRejectsOtherOrigins(t *testing.T) {
+	srv := NewServer(emptyStore(t), &Health{}, time.Minute)
+	srv.EnableSubscriptions(&recordingSender{}, "https://api.example.com")
+	srv.RestrictSubscribeOrigin("https://dash.example.com/")
+	for origin, want := range map[string]int{"https://evil.example": 403, "https://dash.example.com": 200} {
+		req := httptest.NewRequest("POST", "/api/subscribe", strings.NewReader(`{"email":"o@b.com","routes":["3"]}`))
+		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-			t.Errorf("%s content-type = %q, want html", path, ct)
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%s: code=%d, want %d", origin, rec.Code, want)
 		}
-		return rec.Code, rec.Body.String()
-	}
-
-	code, page := getHTML("/api/verify?token=" + token)
-	if code != http.StatusOK || !strings.Contains(page, "Subscription confirmed") ||
-		!strings.Contains(page, "3, 10") || !strings.Contains(page, "pages@b.com") {
-		t.Fatalf("verify page: code=%d body=%s", code, page)
-	}
-
-	code, page = getHTML("/api/verify?token=bogus")
-	if code != http.StatusNotFound || !strings.Contains(page, "Invalid link") {
-		t.Fatalf("bad token: code=%d body=%s", code, page)
-	}
-
-	code, page = getHTML("/api/unsubscribe?token=" + token)
-	if code != http.StatusOK || !strings.Contains(page, "Unsubscribed") || !strings.Contains(page, "pages@b.com") {
-		t.Fatalf("unsubscribe page: code=%d body=%s", code, page)
-	}
-
-	// One-click links are single use.
-	code, page = getHTML("/api/unsubscribe?token=" + token)
-	if code != http.StatusNotFound || !strings.Contains(page, "Already unsubscribed") {
-		t.Fatalf("second unsubscribe: code=%d body=%s", code, page)
 	}
 }
 

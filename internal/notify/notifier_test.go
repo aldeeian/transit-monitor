@@ -99,9 +99,13 @@ func TestNotifierSendsOncePerSubscriberEvent(t *testing.T) {
 	f := &fakeSender{}
 	n := &Notifier{Store: s, Sender: f, PublicURL: "http://api.test", Dashboard: "http://dash.test"}
 
-	// d1(route 3) -> a and b; d2(route 90) -> b; d3(route 7) -> nobody. = 3
-	if sent := mustRun(t, n, ctx); sent != 3 {
-		t.Fatalf("first pass sent %d, want 3", sent)
+	// d1(route 3) -> a and b; d2(route 90) -> b, in the same email;
+	// d3(route 7) -> nobody. = 2 emails
+	if sent := mustRun(t, n, ctx); sent != 2 {
+		t.Fatalf("first pass sent %d, want 2", sent)
+	}
+	if digest := f.sent[1]; !strings.Contains(digest, "(+1 more)") || !strings.Contains(digest, "hdr d1") || !strings.Contains(digest, "hdr d2") {
+		t.Fatalf("b's email should cover both alerts: %s", digest)
 	}
 	// Second pass (same DB state): nothing new.
 	if sent := mustRun(t, n, ctx); sent != 0 {
@@ -143,8 +147,8 @@ func TestNotifierRetriesFailedSendsWithoutDuplicating(t *testing.T) {
 	if sent != 1 {
 		t.Fatalf("outage pass sent %d, want 1", sent)
 	}
-	if err == nil || !strings.Contains(err.Error(), "down@example.com") {
-		t.Fatalf("outage pass should report the failed recipient, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "simulated provider outage") {
+		t.Fatalf("outage pass should report the failure, got %v", err)
 	}
 
 	// Provider recovers; retry pass sends ONLY the failed one.
@@ -157,6 +161,38 @@ func TestNotifierRetriesFailedSendsWithoutDuplicating(t *testing.T) {
 	}
 	if sent := mustRun(t, n, ctx); sent != 0 {
 		t.Fatal("third pass should send nothing")
+	}
+}
+
+func TestDailyLimitSendsWorstFirstAndHoldsTheRest(t *testing.T) {
+	s, ctx := setup(t)
+	verifiedSub(t, s, ctx, "detour@example.com", "3")
+	verifiedSub(t, s, ctx, "stranded@example.com", "201")
+	bad := alert("d2", "201")
+	bad.Effect = "no service"
+	ingest(t, s, ctx, map[string]string{}, alert("d1", "3"), bad)
+
+	f := &fakeSender{}
+	n := &Notifier{Store: s, Sender: f, DailyLimit: 1}
+	if sent, err := n.Run(ctx); sent != 1 || err == nil || !strings.HasPrefix(f.sent[0], "stranded@") {
+		t.Fatalf("sent=%d err=%v to=%v, want only the no-service email", sent, err, f.sent)
+	}
+	if sent, _ := n.Run(ctx); sent != 0 {
+		t.Fatal("limit must hold across passes")
+	}
+	n.DailyLimit = 2
+	if sent := mustRun(t, n, ctx); sent != 1 {
+		t.Fatal("held email should go out once there is room")
+	}
+}
+
+func TestResolvedAlertIsNotEmailedLate(t *testing.T) {
+	s, ctx := setup(t)
+	verifiedSub(t, s, ctx, "a@example.com", "3")
+	prev := ingest(t, s, ctx, map[string]string{}, alert("d1", "3"))
+	ingest(t, s, ctx, prev)
+	if sent := mustRun(t, &Notifier{Store: s, Sender: &fakeSender{}}, ctx); sent != 0 {
+		t.Fatal("alert was over before the email went out")
 	}
 }
 

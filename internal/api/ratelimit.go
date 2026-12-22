@@ -61,11 +61,19 @@ func (rl *rateLimiter) prune(window time.Duration) {
 	}
 }
 
-// clientIP extracts the caller's IP, trusting X-Forwarded-For's first hop
-// (we deploy behind a single reverse proxy on Railway/Fly/Render).
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if first := strings.TrimSpace(strings.Split(xff, ",")[0]); first != "" {
+// clientIP identifies the caller for rate limiting. Behind a proxy it prefers
+// CF-Connecting-IP: Render sits behind Cloudflare, which overwrites that header,
+// while Render only appends to X-Forwarded-For. So there the first
+// X-Forwarded-For entry can be forged, and the last is a proxy address shared
+// by every visitor. The first entry is a fallback for other hosts; the global
+// cap in handleSubscribe covers the case where it is forged.
+func clientIP(r *http.Request, trustProxy bool) string {
+	if trustProxy {
+		if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
+			return ip
+		}
+		first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-For"), ",")
+		if first = strings.TrimSpace(first); first != "" {
 			return first
 		}
 	}
