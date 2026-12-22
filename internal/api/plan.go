@@ -85,6 +85,10 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plan, err := s.planner.Plan(r.Context(), req)
+	if errors.Is(err, planner.ErrNoRoute) && q.ArriveBy != "" {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "nothing gets you there by then, try a later time"})
+		return
+	}
 	if err != nil {
 		plannerError(w, err)
 		return

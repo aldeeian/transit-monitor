@@ -1,5 +1,6 @@
 # Build the ingest service (poller + API + notifier in one binary).
-FROM golang:1.26 AS build
+# Exact version: a cached older 1.26 would miss security fixes.
+FROM golang:1.26.12 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
